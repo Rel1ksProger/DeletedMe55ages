@@ -3,7 +3,7 @@ name: Build DeletedMessages
 on:
   push:
     branches: [main]
-    tags: ["v*"]
+    tags: ["V*", "v*"]
   pull_request:
   workflow_dispatch:
 
@@ -47,25 +47,25 @@ jobs:
         run: |
           python - <<'PY'
           from pathlib import Path
-          data = Path("DeletedMessages.plugin").read_bytes()
-          assert not data.startswith(b"\xef\xbb\xbf"), "BOM найден в DeletedMessages.plugin"
+          data = Path("dist/DeletedMessages.plugin").read_bytes()
+          assert not data.startswith(b"\xef\xbb\xbf"), "BOM найден в dist/DeletedMessages.plugin"
           assert data.decode("utf-8"), "Файл плагина не в UTF-8"
-          print("DeletedMessages.plugin: UTF-8 без BOM, байт:", len(data))
+          print("dist/DeletedMessages.plugin: UTF-8 без BOM, байт:", len(data))
           PY
 
       - name: Загрузка артефакта
         uses: actions/upload-artifact@v4
         with:
           name: DeletedMessages.plugin
-          path: DeletedMessages.plugin
+          path: dist/DeletedMessages.plugin
           if-no-files-found: error
 
       - name: Публикация релиза для тега
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "${GITHUB_REF_NAME}" DeletedMessages.plugin \
+          gh release create "${GITHUB_REF_NAME}" dist/DeletedMessages.plugin \
             --title "DeletedMessages ${GITHUB_REF_NAME}" \
             --notes "Сборка плагина DeletedMessages для ExteraGram 13.2.2 (SDK 1.4.6.5)." \
-            || gh release upload "${GITHUB_REF_NAME}" DeletedMessages.plugin --clobber
+            || gh release upload "${GITHUB_REF_NAME}" dist/DeletedMessages.plugin --clobber
