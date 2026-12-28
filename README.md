@@ -14,9 +14,11 @@
 
 ## Установка
 
-1. Скачайте готовый файл [`DeletedMessages.plugin`](DeletedMessages.plugin) из репозитория (или артефакт `DeletedMessages.plugin` из вкладки Actions после сборки).
+1. Скачайте готовый файл [`DeletedMessages.plugin`](https://github.com/Rel1ksProger/DeletedMe55ages/releases/download/V1.0.0/DeletedMessages.plugin) из раздела [Releases](https://github.com/Rel1ksProger/DeletedMe55ages/releases) (релиз **V1.0.0**).
 2. Отправьте файл себе в «Избранное» или откройте его через файловый менеджер — ExteraGram предложит установить плагин.
 3. Включите плагин в настройках ExteraGram: **Настройки → Плагины → DeletedMessages**.
+
+Собранный файл не хранится в исходниках репозитория: он публикуется в разделе **Releases** и как артефакт CI.
 
 ## Использование
 
@@ -66,18 +68,18 @@ python scripts/strip_bom.py --fix
 python scripts/build.py
 ```
 
-Скрипт сборки проверяет синтаксис, обязательные метаданные (`__id__`, `__name__`, версии и т. д.) и записывает `DeletedMessages.plugin` в корень репозитория в UTF-8 без BOM.
+Скрипт сборки проверяет синтаксис, обязательные метаданные (`__id__`, `__name__`, версии и т. д.) и записывает `dist/DeletedMessages.plugin` (папка `dist/` не коммитится — файл попадает в Releases и артефакты CI) в UTF-8 без BOM.
 
 ### GitHub Actions
 
-Workflow [`.github/workflows/build.yml`](.github/workflows/build.yml) запускается при push в `main`, pull request, ручном запуске и на теги `v*`:
+Workflow [`.github/workflows/build.yml`](.github/workflows/build.yml) запускается при push в `main`, pull request, ручном запуске и на теги `V*` (например, `V1.0.0`):
 
 1. автоочистка BOM (`scripts/strip_bom.py --fix`) с автокоммитом, если BOM был найден;
 2. проверка BOM (`--check`);
 3. unit-тесты;
-4. сборка `DeletedMessages.plugin` и проверка файла на UTF-8 без BOM;
+4. сборка `dist/DeletedMessages.plugin` и проверка файла на UTF-8 без BOM;
 5. загрузка артефакта `DeletedMessages.plugin`;
-6. для тега `v*` — создание GitHub Release с прикреплённым `DeletedMessages.plugin`.
+6. для тега `V*` — создание/обновление GitHub Release и прикрепление `DeletedMessages.plugin` к релизу.
 
 ## Структура репозитория
 
@@ -88,7 +90,7 @@ DeletedMe55ages/
 ├── scripts/build.py              # сборка DeletedMessages.plugin
 ├── scripts/strip_bom.py          # поиск/удаление UTF-8 BOM
 ├── tests/test_deletedmessages.py # unit-тесты с заглушками SDK
-├── DeletedMessages.plugin        # собранный плагин для установки
+├── dist/                         # локальная сборка (не коммитится; .gitignore)
 ├── LICENSE                       # MIT
 └── README.md
 ```
