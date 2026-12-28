@@ -13,7 +13,7 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(ROOT, "src", "deletedmessages.py")
-OUT = os.path.join(ROOT, "DeletedMessages.plugin")
+OUT = os.path.join(ROOT, "dist", "DeletedMessages.plugin")
 
 REQUIRED_META = {
     "__id__": "deletedmessages",
@@ -63,6 +63,7 @@ def main() -> int:
     if out_bytes.startswith(b"\xef\xbb\xbf"):
         print("BOM в собранном файле недопустим", file=sys.stderr)
         return 1
+    os.makedirs(os.path.dirname(OUT), exist_ok=True)
     with open(OUT, "wb") as f:
         f.write(out_bytes)
     digest = hashlib.sha256(out_bytes).hexdigest()
