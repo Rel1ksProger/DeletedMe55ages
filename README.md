@@ -15,7 +15,7 @@
 
 ## Установка
 
-1. Скачайте готовый файл [`DeletedMessages.plugin`](https://github.com/Rel1ksProger/DeletedMe55ages/releases/download/V1.0.0/DeletedMessages.plugin) из раздела [Releases](https://github.com/Rel1ksProger/DeletedMe55ages/releases) (релиз **V1.0.0**).
+1. Скачайте готовый файл [`DeletedMessages.plugin`](https://github.com/Rel1ksProger/DeletedMe55ages/releases/download/V1.1.0/DeletedMessages.plugin) из раздела [Releases](https://github.com/Rel1ksProger/DeletedMe55ages/releases) (релиз **V1.1.0**).
 2. Отправьте файл себе в «Избранное» или откройте его через файловый менеджер — ExteraGram предложит установить плагин.
 3. Включите плагин в настройках ExteraGram: **Настройки → Плагины → DeletedMessages**.
 
@@ -74,7 +74,7 @@ python scripts/build.py
 
 ### GitHub Actions
 
-Workflow [`.github/workflows/build.yml`](.github/workflows/build.yml) запускается при push в `main`, pull request, ручном запуске и на теги `V*` (например, `V1.0.0`):
+Workflow [`.github/workflows/build.yml`](.github/workflows/build.yml) запускается при push в `main`, pull request, ручном запуске и на теги `V*` (например, `V1.1.0`):
 
 1. автоочистка BOM (`scripts/strip_bom.py --fix`) с автокоммитом, если BOM был найден;
 2. проверка BOM (`--check`);
