@@ -242,14 +242,16 @@ class FakeJavaObject:
 
 
 class FakeMedia(FakeJavaObject):
-    def __init__(self, class_name, document=None):
+    def __init__(self, class_name, document=None, photo=None, ttl_seconds=0):
         super().__init__(class_name)
         self.document = document
+        self.photo = photo
+        self.ttl_seconds = ttl_seconds
 
 
 class FakeMessage:
     def __init__(self, mid, dialog_peer, text="", date=1000, media=None, from_id=None,
-                 out=False, edit_date=0):
+                 out=False, edit_date=0, ttl=0):
         self.id = mid
         self.peer_id = dialog_peer
         self.message = text
@@ -258,6 +260,7 @@ class FakeMessage:
         self.from_id = from_id if from_id is not None else dialog_peer
         self.out = out
         self.edit_date = edit_date
+        self.ttl = ttl
 
 
 class FakeArrayList(list):
@@ -389,8 +392,9 @@ class DeletedMessagesTests(unittest.TestCase):
         hook_names = [h[0] for h in plugin.hooks]
         self.assertIn("TL_updateEditMessage", hook_names)
         self.assertIn("TL_updateEditChannelMessage", hook_names)
-        self.assertEqual(len(plugin.method_hooks), 1)
-        self.assertEqual(plugin.method_hooks[0][1], "markMessagesAsDeleted")
+        hooked_methods = [h[1] for h in plugin.method_hooks]
+        self.assertIn("markMessagesAsDeleted", hooked_methods)
+        self.assertIn("emptyMessagesMedia", hooked_methods)
         types_ = [m.menu_type for m in plugin.menu_items]
         self.assertIn("chat_action_menu", types_)
         self.assertIn("main_menu", types_)
@@ -482,9 +486,75 @@ class DeletedMessagesTests(unittest.TestCase):
         self.assertIn("Тип медиа: фото", details)
         self.assertIn("привет\nмир", details)
         line = plugin._short_line(0, 42, record)
-        self.assertIn("Удалённые", "Удалённые")  # sanity
         self.assertIn("🗑", line)
         self.assertIn("фото", line)
+
+    def test_empty_media_hook_saves_viewed_photo(self):
+        plugin = self.mod.DeletedMessagesPlugin()
+        plugin._store = self.mod.CacheStore(self.tmp)
+        peer = FakePeer(user_id=111)
+        media = FakeMedia("TL_messageMediaPhoto", ttl_seconds=0x7FFFFFFF)
+        msg = FakeMessage(88, peer, "отпуск", date=1700000200, media=media, from_id=peer)
+        storage = FakeStorage({(111, 88): msg}, account=0)
+        self.mod.get_messages_storage = lambda account=None: storage
+        param = FakeParam([111, FakeArrayList([88])], storage)
+        plugin._on_storage_empty_media(param)
+        records = plugin._store.get_records(0, 111)
+        self.assertEqual(len(records), 1)
+        rec = records[0]
+        self.assertEqual(rec["kind"], "viewed")
+        self.assertEqual(rec["media"], "фото")
+        self.assertEqual(rec["text"], "отпуск")
+        self.assertTrue(any("Фото удалено после просмотра" in text for kind, text in bulletin_calls if kind == "info"))
+        # повторный вызов не дублирует запись
+        plugin._on_storage_empty_media(param)
+        self.assertEqual(len(plugin._store.get_records(0, 111)), 1)
+
+    def test_empty_media_hook_ignores_regular_media(self):
+        plugin = self.mod.DeletedMessagesPlugin()
+        plugin._store = self.mod.CacheStore(self.tmp)
+        peer = FakePeer(user_id=222)
+        media = FakeMedia("TL_messageMediaPhoto", ttl_seconds=0)
+        msg = FakeMessage(89, peer, "обычное фото", date=1700000300, media=media, from_id=peer)
+        storage = FakeStorage({(222, 89): msg}, account=0)
+        self.mod.get_messages_storage = lambda account=None: storage
+        param = FakeParam([222, FakeArrayList([89])], storage)
+        plugin._on_storage_empty_media(param)
+        self.assertEqual(plugin._store.total_records(), 0)
+        self.assertEqual([c for c in bulletin_calls if c[0] == "info"], [])
+
+    def test_viewed_media_has_banner_in_list_and_details(self):
+        plugin = self.mod.DeletedMessagesPlugin()
+        self.mod.find_class = lambda name: None
+        self.mod.get_messages_controller = lambda account=None: None
+        record = {
+            "kind": "viewed", "saved_at": 1700000000, "date": 1699999000,
+            "sender_type": "user", "sender_id": 42, "out": False,
+            "text": "отпуск", "media": "фото",
+        }
+        line = plugin._short_line(0, 42, record)
+        self.assertIn("👁", line)
+        self.assertIn("Фото удалено после просмотра", line)
+        details = plugin._format_details(0, record)
+        self.assertIn("Фото удалено после просмотра", details)
+        self.assertIn("удалено после просмотра", details)
+        self.assertEqual(self.mod._viewed_banner("фото"), "Фото удалено после просмотра")
+        self.assertEqual(self.mod._viewed_banner("видео"), "Видео удалено после просмотра")
+        self.assertEqual(self.mod._viewed_banner(""), "Медиа удалено после просмотра")
+
+    def test_delete_hook_skips_duplicate_after_viewed(self):
+        plugin = self.mod.DeletedMessagesPlugin()
+        plugin._store = self.mod.CacheStore(self.tmp)
+        peer = FakePeer(user_id=333)
+        media = FakeMedia("TL_messageMediaPhoto", ttl_seconds=0x7FFFFFFF)
+        msg = FakeMessage(90, peer, "", date=1700000400, media=media, from_id=peer)
+        storage = FakeStorage({(333, 90): msg}, account=0)
+        self.mod.get_messages_storage = lambda account=None: storage
+        plugin._on_storage_empty_media(FakeParam([333, FakeArrayList([90])], storage))
+        plugin._on_storage_mark_deleted(FakeParam([333, FakeArrayList([90])], storage))
+        records = plugin._store.get_records(0, 333)
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0]["kind"], "viewed")
 
     def test_create_settings_returns_items(self):
         plugin = self.mod.DeletedMessagesPlugin()
