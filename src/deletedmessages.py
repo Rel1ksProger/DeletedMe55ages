@@ -162,6 +162,56 @@ def _media_label(media):
     return "медиа"
 
 
+def _is_secret_media(message):
+    """Проверяет, что у сообщения исчезающее медиа (view-once или таймер)."""
+    if message is None:
+        return False
+    try:
+        media = getattr(message, "media", None)
+        media_ttl = _to_int(getattr(media, "ttl_seconds", 0), 0) if media is not None else 0
+        msg_cls = _simple_class_name(message).lower()
+        if "message_secret" in msg_cls:
+            msg_ttl = _to_int(getattr(message, "ttl", 0), 0)
+            if msg_ttl > 0 or media_ttl != 0:
+                return True
+        if media is None or media_ttl == 0:
+            return False
+        media_cls = _simple_class_name(media).lower()
+        return ("photo" in media_cls) or ("document" in media_cls)
+    except Exception:
+        return False
+
+
+def _is_media_emptied(message):
+    """Медиа уже очищено (photoEmpty/documentEmpty), но ttl_seconds остался."""
+    if message is None:
+        return False
+    try:
+        media = getattr(message, "media", None)
+        if media is None or _to_int(getattr(media, "ttl_seconds", 0), 0) == 0:
+            return False
+        media_cls = _simple_class_name(media).lower()
+        photo_cls = _simple_class_name(getattr(media, "photo", None)).lower()
+        doc_cls = _simple_class_name(getattr(media, "document", None)).lower()
+        if "photoempty" in photo_cls or "documentempty" in doc_cls:
+            return True
+        return ("photoempty" in media_cls) or ("documentempty" in media_cls)
+    except Exception:
+        return False
+
+
+def _viewed_banner(media_label):
+    """Текст плашки для исчезнувшего после просмотра медиа."""
+    label = str(media_label or "").lower()
+    if "видео" in label or "круж" in label:
+        return "Видео удалено после просмотра"
+    if "фото" in label or "изображ" in label:
+        return "Фото удалено после просмотра"
+    if "голос" in label or "аудио" in label:
+        return "Аудио удалено после просмотра"
+    return "Медиа удалено после просмотра"
+
+
 def _dialog_id_from_peer(peer):
     if peer is None:
         return 0
@@ -578,6 +628,20 @@ class MarkMessagesAsDeletedHook(MethodHook):
             self._plugin.log(f"markMessagesAsDeleted hook error: {e}\n{traceback.format_exc()}")
 
 
+class EmptyMessagesMediaHook(MethodHook):
+    """Перехватывает очистку медиа после просмотра или истечения таймера."""
+
+    def __init__(self, plugin):
+        super().__init__()
+        self._plugin = plugin
+
+    def before_hooked_method(self, param):
+        try:
+            self._plugin._on_storage_empty_media(param)
+        except Exception as e:
+            self._plugin.log(f"emptyMessagesMedia hook error: {e}\n{traceback.format_exc()}")
+
+
 class DeletedMessagesPlugin(BasePlugin):
     def __init__(self):
         super().__init__()
@@ -596,13 +660,22 @@ class DeletedMessagesPlugin(BasePlugin):
         try:
             storage_cls = find_class("org.telegram.messenger.MessagesStorage")
             if storage_cls is not None:
-                self.hook_all_methods(
-                    storage_cls, "markMessagesAsDeleted", MarkMessagesAsDeletedHook(self)
-                )
+                try:
+                    self.hook_all_methods(
+                        storage_cls, "markMessagesAsDeleted", MarkMessagesAsDeletedHook(self)
+                    )
+                except Exception as e:
+                    self.log(f"Failed to hook MessagesStorage.markMessagesAsDeleted: {e}")
+                try:
+                    self.hook_all_methods(
+                        storage_cls, "emptyMessagesMedia", EmptyMessagesMediaHook(self)
+                    )
+                except Exception as e:
+                    self.log(f"Failed to hook MessagesStorage.emptyMessagesMedia: {e}")
             else:
-                self.log("MessagesStorage class not found; deletion hook is not installed")
+                self.log("MessagesStorage class not found; deletion hooks are not installed")
         except Exception as e:
-            self.log(f"Failed to hook MessagesStorage.markMessagesAsDeleted: {e}")
+            self.log(f"Failed to get MessagesStorage class: {e}")
 
         try:
             self.add_menu_item(
@@ -714,6 +787,81 @@ class DeletedMessagesPlugin(BasePlugin):
                 except Exception:
                     pass
 
+    def _on_storage_empty_media(self, param):
+        args = getattr(param, "args", None)
+        if not args or len(args) < 2:
+            return
+        dialog_id = _to_int(args[0], 0)
+        target = args[1]
+        msg_ids = []
+        try:
+            size = int(target.size())
+            for i in range(size):
+                mid = _to_int(target.get(i), 0)
+                if mid > 0:
+                    msg_ids.append(mid)
+        except Exception:
+            try:
+                for item in target:
+                    mid = _to_int(item, 0)
+                    if mid > 0:
+                        msg_ids.append(mid)
+            except Exception:
+                return
+        if not dialog_id or not msg_ids:
+            return
+        storage_obj = getattr(param, "thisObject", None)
+        account = 0
+        try:
+            ca = getattr(storage_obj, "currentAccount", None)
+            if ca is not None:
+                account = _to_int(ca, 0)
+        except Exception:
+            account = 0
+        limit = self._get_daily_limit()
+        saved_records = []
+        for mid in msg_ids:
+            event_key = f"{dialog_id}:{mid}:viewed"
+            if self._store.has_event(account, dialog_id, event_key):
+                continue
+            message = self._read_message(storage_obj, account, dialog_id, mid)
+            if message is None:
+                continue
+            if not (_is_secret_media(message) or _is_media_emptied(message)):
+                continue
+            sender_type, sender_id = _sender_peer(message)
+            record = {
+                "id": uuid.uuid4().hex[:12],
+                "kind": "viewed",
+                "msg_id": mid,
+                "event_key": event_key,
+                "saved_at": int(time.time()),
+                "date": _to_int(getattr(message, "date", 0), 0),
+                "sender_type": sender_type,
+                "sender_id": sender_id,
+                "out": bool(getattr(message, "out", False)),
+                "text": _message_text(message),
+                "media": _media_label(getattr(message, "media", None)),
+            }
+            if self._store.add_record(account, dialog_id, record, limit):
+                saved_records.append(record)
+        if saved_records:
+            try:
+                show_toast = bool(self.get_setting("show_toast", True))
+            except Exception:
+                show_toast = True
+            if show_toast:
+                try:
+                    if len(saved_records) == 1:
+                        banner = _viewed_banner(saved_records[0].get("media"))
+                        BulletinHelper.show_info(f"👁 {banner} — сохранено в кеш")
+                    else:
+                        BulletinHelper.show_info(
+                            f"👁 Исчезающих медиа после просмотра сохранено: {len(saved_records)}"
+                        )
+                except Exception:
+                    pass
+
     def _read_message(self, storage_obj, account, dialog_id, mid):
         candidates = []
         if storage_obj is not None:
@@ -743,16 +891,23 @@ class DeletedMessagesPlugin(BasePlugin):
         limit = self._get_daily_limit()
         saved = 0
         for mid in msg_ids:
+            viewed_key = f"{dialog_id}:{mid}:viewed"
+            if self._store.has_event(account, dialog_id, viewed_key):
+                continue
             event_key = f"{dialog_id}:{mid}:delete"
             if self._store.has_event(account, dialog_id, event_key):
                 continue
             message = self._read_message(storage_obj, account, dialog_id, mid)
             if message is None:
                 continue
+            kind = "deleted"
+            if _is_media_emptied(message) and _is_secret_media(message):
+                kind = "viewed"
+                event_key = viewed_key
             sender_type, sender_id = _sender_peer(message)
             record = {
                 "id": uuid.uuid4().hex[:12],
-                "kind": "deleted",
+                "kind": kind,
                 "msg_id": mid,
                 "event_key": event_key,
                 "saved_at": int(time.time()),
@@ -870,7 +1025,12 @@ class DeletedMessagesPlugin(BasePlugin):
 
     def _short_line(self, account, dialog_id, record):
         kind = record.get("kind")
-        icon = "✏️" if kind == "edited" else "🗑"
+        if kind == "edited":
+            icon = "✏️"
+        elif kind == "viewed":
+            icon = "👁"
+        else:
+            icon = "🗑"
         ts = record.get("saved_at") or record.get("edit_date") or record.get("date") or 0
         when = time.strftime("%d.%m %H:%M", time.localtime(_to_int(ts, 0))) if ts else "--"
         sender = self._resolve_sender_name(account, record)
@@ -881,6 +1041,10 @@ class DeletedMessagesPlugin(BasePlugin):
             body = f"«{old}» → «{new}»"
             if media:
                 body = f"[{media}] {body}"
+        elif kind == "viewed":
+            banner = _viewed_banner(media)
+            caption = _shorten(record.get("text") or "", 50)
+            body = f"{banner} — {caption}" if caption else banner
         else:
             text = _shorten(record.get("text") or "", 70)
             body = f"[{media}] {text}".strip() if media else text
@@ -889,14 +1053,27 @@ class DeletedMessagesPlugin(BasePlugin):
         return f"{icon} {when} · {sender}: {body}"
 
     def _format_details(self, account, record):
-        is_edited = record.get("kind") == "edited"
-        kind_label = "изменено" if is_edited else "удалено"
-        ts_label = "Время правки" if is_edited else "Время удаления"
+        kind = record.get("kind")
+        is_edited = kind == "edited"
+        is_viewed = kind == "viewed"
+        if is_edited:
+            kind_label = "изменено"
+            ts_label = "Время правки"
+        elif is_viewed:
+            kind_label = "удалено после просмотра"
+            ts_label = "Время удаления после просмотра"
+        else:
+            kind_label = "удалено"
+            ts_label = "Время удаления"
         saved_at = _to_int(record.get("saved_at") or record.get("edit_date"), 0)
-        lines = [
+        lines = []
+        if is_viewed:
+            lines.append(f"👁 {_viewed_banner(record.get('media'))}")
+            lines.append("")
+        lines.extend([
             f"Тип: {kind_label}",
             f"Отправитель: {self._resolve_sender_name(account, record)}",
-        ]
+        ])
         msg_date = _to_int(record.get("date"), 0)
         if msg_date:
             lines.append(f"Дата сообщения: {_format_dt(msg_date)}")
@@ -998,9 +1175,15 @@ class DeletedMessagesPlugin(BasePlugin):
         if record is None:
             BulletinHelper.show_error("Запись не найдена")
             return
-        is_edited = record.get("kind") == "edited"
+        kind = record.get("kind")
+        is_edited = kind == "edited"
         builder = AlertDialogBuilder(android_context)
-        builder.set_title("Изменённое сообщение" if is_edited else "Удалённое сообщение")
+        if kind == "viewed":
+            builder.set_title(_viewed_banner(record.get("media")))
+        elif is_edited:
+            builder.set_title("Изменённое сообщение")
+        else:
+            builder.set_title("Удалённое сообщение")
         builder.set_message(self._format_details(account, record))
 
         def on_delete(dialog, which):
@@ -1149,7 +1332,7 @@ class DeletedMessagesPlugin(BasePlugin):
                 key="show_toast",
                 text="Уведомление при удалении",
                 default=True,
-                subtext="Показывать всплывающее уведомление, когда удалённое сообщение сохранено в кеш",
+                subtext="Показывать всплывающее уведомление, когда удалённое сообщение или фото после просмотра сохранено в кеш",
                 icon="msg_delete",
             ),
             Input(
