@@ -19,7 +19,7 @@ REQUIRED_META = {
     "__id__": "deletedmessages",
     "__name__": "DeletedMessages",
     "__author__": "Rel1ksProger",
-    "__version__": "1.0.0",
+    "__version__": "1.1.0",
     "__app_version__": ">=13.2.2",
     "__sdk_version__": ">=1.4.6.5",
 }
