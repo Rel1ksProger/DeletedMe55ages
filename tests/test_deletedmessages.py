@@ -303,6 +303,7 @@ class DeletedMessagesTests(unittest.TestCase):
     def test_metadata(self):
         self.assertEqual(self.mod.__id__, "deletedmessages")
         self.assertEqual(self.mod.__name__, "DeletedMessages")
+        self.assertEqual(self.mod.__version__, "1.1.0")
         self.assertEqual(self.mod.__app_version__, ">=13.2.2")
         self.assertEqual(self.mod.__sdk_version__, ">=1.4.6.5")
 
