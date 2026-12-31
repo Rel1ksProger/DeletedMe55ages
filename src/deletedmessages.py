@@ -13,7 +13,7 @@ __description__ = (
     "время удаления, тип медиа, лимит записей на чат в день (10–1000), очистка кеша"
 )
 __author__ = "Rel1ksProger"
-__version__ = "1.1.0"
+__version__ = "1.0.0"
 __icon__ = "msg_delete"
 __app_version__ = ">=13.2.2"
 __sdk_version__ = ">=1.4.6.5"
