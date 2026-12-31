@@ -67,5 +67,5 @@ jobs:
         run: |
           gh release create "${GITHUB_REF_NAME}" dist/DeletedMessages.plugin \
             --title "DeletedMessages ${GITHUB_REF_NAME}" \
-            --notes "Сборка плагина DeletedMessages для ExteraGram 13.2.2 (SDK 1.4.6.5)." \
+            --notes "Сборка плагина DeletedMessages для ExteraGram 13.5.0 (SDK v1.4.7.2)." \
             || gh release upload "${GITHUB_REF_NAME}" dist/DeletedMessages.plugin --clobber
