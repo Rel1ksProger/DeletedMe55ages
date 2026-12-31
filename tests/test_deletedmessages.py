@@ -160,6 +160,8 @@ class _Input:
 class _Text:
     def __init__(self, text, subtext=None, icon=None, accent=False, red=False, on_click=None):
         self.text = text
+        self.subtext = subtext
+        self.icon = icon
         self.on_click = on_click
 
 
@@ -303,8 +305,10 @@ class DeletedMessagesTests(unittest.TestCase):
     def test_metadata(self):
         self.assertEqual(self.mod.__id__, "deletedmessages")
         self.assertEqual(self.mod.__name__, "DeletedMessages")
-        self.assertEqual(self.mod.__app_version__, ">=13.2.2")
-        self.assertEqual(self.mod.__sdk_version__, ">=1.4.6.5")
+        self.assertEqual(self.mod.__author__, "Rel1ksProger, DeepSeek V4.1 Flash")
+        self.assertEqual(self.mod.__version__, "1.1.0")
+        self.assertEqual(self.mod.__app_version__, ">=13.5.0")
+        self.assertEqual(self.mod.__sdk_version__, ">=1.4.7.2")
 
     def test_clamp_limit(self):
         clamp = self.mod._clamp_limit
@@ -312,7 +316,9 @@ class DeletedMessagesTests(unittest.TestCase):
         self.assertEqual(clamp("10"), 10)
         self.assertEqual(clamp("250"), 250)
         self.assertEqual(clamp("1000"), 1000)
-        self.assertEqual(clamp("5000"), 1000)
+        self.assertEqual(clamp("1500"), 1500)
+        self.assertEqual(clamp("5000"), 5000)
+        self.assertEqual(clamp("5001"), 5000)
         self.assertEqual(clamp("abc"), 100)
         self.assertEqual(clamp(None), 100)
 
@@ -362,6 +368,17 @@ class DeletedMessagesTests(unittest.TestCase):
         # следующая дата снова разрешает записи
         nxt = dict(base, id="next", event_key="e_next", saved_at=1700086400)
         self.assertTrue(store.add_record(0, 10, nxt, 10))
+
+    def test_store_limit_can_be_disabled(self):
+        store = self.mod.CacheStore(self.tmp)
+        for i in range(25):
+            rec = {"id": f"n{i}", "event_key": f"ne{i}", "saved_at": 1700000000, "text": "a"}
+            self.assertTrue(store.add_record(0, 12, rec, 0))
+        self.assertEqual(store.total_records(), 25)
+        # и при None лимит не применяется
+        rec = {"id": "n25", "event_key": "ne25", "saved_at": 1700000000, "text": "b"}
+        self.assertTrue(store.add_record(0, 12, rec, None))
+        self.assertEqual(store.total_records(), 26)
 
     def test_store_delete_clear_and_persist(self):
         store = self.mod.CacheStore(self.tmp)
@@ -449,6 +466,20 @@ class DeletedMessagesTests(unittest.TestCase):
         plugin._on_storage_mark_deleted(param)
         self.assertEqual(len(plugin._store.get_records(0, -5)), 10)
         self.assertTrue(any(kind == "info" for kind, _ in bulletin_calls))
+
+    def test_delete_hook_saves_all_when_daily_limit_disabled(self):
+        plugin = self.mod.DeletedMessagesPlugin()
+        plugin._store = self.mod.CacheStore(self.tmp)
+        plugin._settings["daily_limit_enabled"] = False
+        plugin._settings["daily_limit"] = "10"
+        self.assertEqual(plugin._get_daily_limit(), 0)
+        storage = FakeStorage({}, account=0)
+        for i in range(1, 13):
+            storage.messages[(-6, i)] = FakeMessage(i, FakePeer(channel_id=6), f"msg{i}")
+        self.mod.get_messages_storage = lambda account=None: storage
+        param = FakeParam([-6, FakeArrayList(list(range(1, 13)))], storage)
+        plugin._on_storage_mark_deleted(param)
+        self.assertEqual(len(plugin._store.get_records(0, -6)), 12)
 
     def test_edit_hook_saves_old_and_new_text(self):
         plugin = self.mod.DeletedMessagesPlugin()
@@ -563,6 +594,42 @@ class DeletedMessagesTests(unittest.TestCase):
         texts = [getattr(i, "text", "") or "" for i in items]
         self.assertTrue(any("Очистить весь кеш" in t for t in texts))
         self.assertTrue(any("Лимит" in t for t in texts))
+        switches = [i for i in items if isinstance(i, _Switch)]
+        self.assertTrue(any(s.key == "daily_limit_enabled" and s.default is True for s in switches))
+        self.assertTrue(any("DeepSeek V4.1 Flash" in t for t in texts))
+
+    def test_about_links_open_github(self):
+        plugin = self.mod.DeletedMessagesPlugin()
+        plugin._store = self.mod.CacheStore(self.tmp)
+        opened = []
+
+        class FakeBrowser:
+            @staticmethod
+            def openUrl(context, url):
+                opened.append((context, url))
+
+        class FakeView:
+            def __init__(self, context):
+                self._context = context
+
+            def getContext(self):
+                return self._context
+
+        self.mod.find_class = lambda name: FakeBrowser if name == "org.telegram.messenger.browser.Browser" else None
+        items = plugin.create_settings()
+        by_text = {getattr(i, "text", ""): i for i in items}
+        author = by_text["Автор: Rel1ksProger"]
+        repo = by_text["Репозиторий: github.com/Rel1ksProger/DeletedMe55ages"]
+        self.assertTrue(callable(author.on_click))
+        self.assertTrue(callable(repo.on_click))
+        ctx = object()
+        view = FakeView(ctx)
+        author.on_click(view)
+        repo.on_click(view)
+        self.assertEqual(opened, [
+            (ctx, "https://github.com/Rel1ksProger"),
+            (ctx, "https://github.com/Rel1ksProger/DeletedMe55ages"),
+        ])
 
 
 if __name__ == "__main__":

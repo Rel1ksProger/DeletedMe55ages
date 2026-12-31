@@ -10,13 +10,13 @@ __id__ = "deletedmessages"
 __name__ = "DeletedMessages"
 __description__ = (
     "Кеш удалённых и изменённых сообщений: просмотр истории чата, отправитель, "
-    "время удаления, тип медиа, лимит записей на чат в день (10–1000), очистка кеша"
+    "время удаления, тип медиа, лимит записей на чат в день (10–5000, можно отключить), очистка кеша"
 )
-__author__ = "Rel1ksProger"
-__version__ = "1.0.0"
+__author__ = "Rel1ksProger, DeepSeek V4.1 Flash"
+__version__ = "1.1.0"
 __icon__ = "msg_delete"
-__app_version__ = ">=13.2.2"
-__sdk_version__ = ">=1.4.6.5"
+__app_version__ = ">=13.5.0"
+__sdk_version__ = ">=1.4.7.2"
 
 import hashlib
 import json
@@ -35,10 +35,14 @@ from ui.bulletin import BulletinHelper
 from ui.settings import Divider, Header, Input, Switch, Text
 
 MIN_DAILY_LIMIT = 10
-MAX_DAILY_LIMIT = 1000
+MAX_DAILY_LIMIT = 5000
 DEFAULT_DAILY_LIMIT = 100
 MAX_RECORDS_PER_CHAT = 5000
 MAX_VIEW_ITEMS = 200
+
+AUTHOR_URL = "https://github.com/Rel1ksProger"
+REPOSITORY_URL = "https://github.com/Rel1ksProger/DeletedMe55ages"
+MODEL_NAME = "DeepSeek V4.1 Flash"
 
 EDIT_UPDATES = (
     "TL_updateEditMessage",
@@ -56,7 +60,7 @@ def _to_int(value, default=0):
 
 
 def _clamp_limit(raw):
-    """Приводит лимит записей на чат в день к диапазону 10..1000."""
+    """Приводит лимит записей на чат в день к диапазону 10..5000."""
     try:
         value = int(str(raw).strip())
     except Exception:
@@ -382,6 +386,27 @@ def _view_context(view):
     return _fragment_context()
 
 
+def _open_url(context, url):
+    """Открывает ссылку встроенным браузером exteraGram, с запасным Intent."""
+    if context is None or not url:
+        return False
+    try:
+        browser = find_class("org.telegram.messenger.browser.Browser")
+        if browser is not None:
+            browser.openUrl(context, url)
+            return True
+    except Exception:
+        pass
+    try:
+        from android.content import Intent
+        from android.net import Uri
+        intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+        context.startActivity(intent)
+        return True
+    except Exception:
+        return False
+
+
 def _fragment_context():
     try:
         fragment = get_last_fragment()
@@ -507,8 +532,13 @@ class CacheStore:
             return False
 
     def add_record(self, account, dialog_id, record, daily_limit):
-        """Добавляет запись с учётом лимита записей на чат в день."""
-        limit = _clamp_limit(daily_limit)
+        """Добавляет запись с учётом лимита записей на чат в день.
+
+        daily_limit <= 0 отключает дневной лимит (остаётся только общий
+        предел MAX_RECORDS_PER_CHAT записей на чат).
+        """
+        raw_limit = _to_int(daily_limit, DEFAULT_DAILY_LIMIT)
+        limit = _clamp_limit(raw_limit) if raw_limit > 0 else 0
         now = _to_int(record.get("saved_at"), 0) or int(time.time())
         record["saved_at"] = now
         today = time.strftime("%Y-%m-%d", time.localtime(now))
@@ -524,7 +554,7 @@ class CacheStore:
             if not isinstance(counter, dict) or counter.get("date") != today:
                 counter = {"date": today, "count": 0}
             used = _to_int(counter.get("count"), 0)
-            if used >= limit:
+            if limit > 0 and used >= limit:
                 return False
             records.append(record)
             if len(records) > MAX_RECORDS_PER_CHAT:
@@ -725,6 +755,12 @@ class DeletedMessagesPlugin(BasePlugin):
             self.log(f"Storage init failed: {e}\n{traceback.format_exc()}")
 
     def _get_daily_limit(self):
+        try:
+            enabled = bool(self.get_setting("daily_limit_enabled", True))
+        except Exception:
+            enabled = True
+        if not enabled:
+            return 0
         try:
             raw = self.get_setting("daily_limit", str(DEFAULT_DAILY_LIMIT))
         except Exception:
@@ -1279,6 +1315,22 @@ class DeletedMessagesPlugin(BasePlugin):
 
     # ---------- Настройки ----------
 
+    def _open_plugin_url(self, view, url):
+        context = _view_context(view)
+        if context is None:
+            context = _fragment_context()
+        if not _open_url(context, url):
+            try:
+                BulletinHelper.show_error("DeletedMessages: не удалось открыть ссылку")
+            except Exception:
+                pass
+
+    def _on_author_click(self, view=None):
+        self._open_plugin_url(view, AUTHOR_URL)
+
+    def _on_repository_click(self, view=None):
+        self._open_plugin_url(view, REPOSITORY_URL)
+
     def _action_clear_one_chat(self, view=None):
         try:
             android_context = _view_context(view)
@@ -1335,11 +1387,18 @@ class DeletedMessagesPlugin(BasePlugin):
                 subtext="Показывать всплывающее уведомление, когда удалённое сообщение или фото после просмотра сохранено в кеш",
                 icon="msg_delete",
             ),
+            Switch(
+                key="daily_limit_enabled",
+                text="Ограничивать записи в день",
+                default=True,
+                subtext="Если выключено, дневной лимит не действует: сохраняются все записи (до 5000 последних на чат)",
+                icon="msg_edit",
+            ),
             Input(
                 key="daily_limit",
                 text="Лимит записей на чат в день",
                 default="100",
-                subtext="От 10 до 1000. Записи сверх лимита за текущий день не сохраняются",
+                subtext="От 10 до 5000. Записи сверх лимита за текущий день не сохраняются; лимит можно отключить переключателем выше",
                 icon="msg_edit",
             ),
             Divider(),
@@ -1364,6 +1423,17 @@ class DeletedMessagesPlugin(BasePlugin):
             Divider(),
             Header(text="О плагине"),
             Text(text=f"DeletedMessages v{__version__}", icon="msg_info"),
-            Text(text="Автор: Rel1ksProger", icon="msg_contacts"),
-            Text(text="Репозиторий: github.com/Rel1ksProger/DeletedMe55ages", icon="msg_link"),
+            Text(
+                text="Автор: Rel1ksProger",
+                subtext="Открыть профиль на GitHub",
+                icon="msg_contacts",
+                on_click=self._on_author_click,
+            ),
+            Text(
+                text="Репозиторий: github.com/Rel1ksProger/DeletedMe55ages",
+                subtext="Открыть репозиторий на GitHub",
+                icon="msg_link",
+                on_click=self._on_repository_click,
+            ),
+            Text(text=f"Модель: {MODEL_NAME}", icon="msg_info"),
         ]

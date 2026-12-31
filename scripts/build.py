@@ -18,10 +18,10 @@ OUT = os.path.join(ROOT, "dist", "DeletedMessages.plugin")
 REQUIRED_META = {
     "__id__": "deletedmessages",
     "__name__": "DeletedMessages",
-    "__author__": "Rel1ksProger",
-    "__version__": "1.0.0",
-    "__app_version__": ">=13.2.2",
-    "__sdk_version__": ">=1.4.6.5",
+    "__author__": "Rel1ksProger, DeepSeek V4.1 Flash",
+    "__version__": "1.1.0",
+    "__app_version__": ">=13.5.0",
+    "__sdk_version__": ">=1.4.7.2",
 }
 
 
